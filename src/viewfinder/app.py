@@ -476,6 +476,8 @@ class Viewfinder(App):
     def _render_footer(self) -> None:
         hints = [("space", "play"), ("?", "keys"), ("n/p", "history"), ("c", "compare"), ("m", "filter"),
                  ("h", "tree/history"), ("y", "copy"), ("o/O", "open/reveal"), ("f", "full"), ("q", "quit")]
+        if self._fullscreen:
+            hints = [("f", "exit full")] + [h for h in hints if h[0] != "f"]
         w = self.size.width
         brand = BRAND if w >= 64 else "VF"
         room = w - len(brand) - 4
@@ -712,8 +714,9 @@ class Viewfinder(App):
 
     def action_fullscreen(self) -> None:
         self._fullscreen = not self._fullscreen
-        for sel in ("#header", "#tree", "#footer"):
+        for sel in ("#header", "#tree"):  # the key bar stays: it is the way back
             self.query_one(sel).set_class(self._fullscreen, "hidden")
+        self._render_footer()
 
     def action_up_dir(self) -> None:
         if self.panel != "tree":

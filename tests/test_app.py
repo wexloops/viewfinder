@@ -115,3 +115,25 @@ def test_open_command_variants():
     win = lambda s: "\\\\wsl.localhost\\Ubuntu" + s.replace("/", "\\")
     assert open_command(p, reveal=True, wsl=True, wslpath=win) == ["explorer.exe", "/select," + win(str(p))]
     assert open_command(p, reveal=True, wsl=True, wslpath=lambda s: "")[:3] == ["cmd.exe", "/c", "start"]
+
+
+async def test_fullscreen_keeps_a_way_back_on_screen(media):
+    """A stray f must never leave a bare image with no sign of how to return."""
+    state.push([str(media["a"])])
+    app = Viewfinder(protocol="halfcell")
+    async with app.run_test(size=(100, 36)) as pilot:
+        await wait_for(pilot, lambda: app.current == media["a"] and not app._loading)
+        await pilot.press("f")
+        await pilot.pause(0.1)
+        assert app.query_one("#header").has_class("hidden")
+        assert app.query_one("#tree").has_class("hidden")
+        assert not app.query_one("#footer").has_class("hidden")
+        assert "exit full" in text(app, "#keys")
+        state.push([str(media["b"])])  # agent pushes keep arriving in fullscreen
+        await wait_for(pilot, lambda: app.current == media["b"] and not app._loading)
+        assert "exit full" in text(app, "#keys")
+        await pilot.press("f")
+        await pilot.pause(0.1)
+        for sel in ("#header", "#tree", "#footer"):
+            assert not app.query_one(sel).has_class("hidden")
+        assert "exit full" not in text(app, "#keys")
