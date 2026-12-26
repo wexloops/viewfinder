@@ -40,11 +40,15 @@ def resolve_protocol(requested: str) -> str:
 def cmd_run(args: argparse.Namespace) -> int:
     import logging
     logging.getLogger("textual_image").setLevel(logging.CRITICAL)  # terminal probes that time out are normal
+    protocol = resolve_protocol(args.protocol)
+    if protocol in ("sixel", "tgp"):
+        # every terminal that draws images has 24-bit color, but over WSL or ssh nothing says so
+        os.environ.setdefault("COLORTERM", "truecolor")
     from .app import Viewfinder
     if hasattr(signal, "SIGHUP"):
         # a closed terminal must take the pane with it, even if SIGHUP was ignored by a parent (nohup, some launchers)
         signal.signal(signal.SIGHUP, lambda *_: os._exit(0))
-    Viewfinder(protocol=resolve_protocol(args.protocol), scope=args.scope).run()
+    Viewfinder(protocol=protocol, scope=args.scope).run()
     return 0
 
 

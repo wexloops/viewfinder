@@ -76,8 +76,8 @@ async def test_filter_and_history_panel(media):
         await pilot.press("h", "m", "m")  # tree, filter images -> video
         await pilot.pause(0.2)
         assert app.filter == "video"
-        names = [getattr(i, "path", None) for i in app.query_one("#tree").children]
-        assert media["a"] not in names
+        await wait_for(pilot, lambda: app.query_one("#tree").rows)
+        assert media["a"] not in [r.path for r in app.query_one("#tree").rows]
 
 
 async def test_help_and_fullscreen(media):

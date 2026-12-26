@@ -98,6 +98,7 @@ def load_image(path: Path, max_side: int = MAX_DECODE):
         with Image.open(path) as im:
             im.seek(0)  # first frame of animated formats
             w, h = im.size
+            im.draft("RGB", (max_side, max_side))  # big JPEGs decode at reduced size, several times faster
             im = ImageOps.exif_transpose(im) or im
             if max(im.size) > max_side:
                 im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
@@ -116,6 +117,15 @@ def load_image(path: Path, max_side: int = MAX_DECODE):
         raise MediaError("not a readable image (corrupt, or a format Pillow can't decode)") from e
     except (OSError, ValueError, SyntaxError) as e:
         raise MediaError(f"couldn't decode this image: {e}") from e
+
+
+def tint_waveform(img, bg: tuple[int, int, int]):
+    """A waveform (light on black) in bone fading to lime at the peaks, on the given background."""
+    from PIL import Image, ImageOps
+    ramp = Image.linear_gradient("L").resize(img.size)  # 0 at the top, 255 at the bottom
+    ramp = ramp.point([abs(v * 2 - 255) for v in range(256)])
+    color = ImageOps.colorize(ramp, WAVE_COLOR, "#D4FF3A")
+    return Image.composite(color, Image.new("RGB", img.size, bg), img.convert("L").point([min(255, v * 255 // 223) for v in range(256)]))
 
 
 def _cache_dir(path: Path) -> Path:

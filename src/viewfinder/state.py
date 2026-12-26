@@ -156,6 +156,20 @@ def _write_queue(target: Path, p: Path) -> None:
         pass  # a scoped pane quit between the check and the write
 
 
+def glass_enabled() -> bool:
+    try:
+        return (HOME / "glass").read_text().strip() != "off"
+    except OSError:
+        return True
+
+
+def set_glass(on: bool) -> None:
+    try:
+        (HOME / "glass").write_text("on\n" if on else "off\n")
+    except OSError:
+        pass
+
+
 def push(paths: list[str], *, cwd: str | None = None, session: str = "", agent: str = "cli",
          scope: str | None = None) -> list[Path]:
     """Queue files for the pane. Last one wins on screen; all land in history, tagged.
@@ -195,24 +209,64 @@ def read_queue(scope: str = "") -> Path | None:
     return Path(s) if s else None
 
 
+class _HistoryLog:
+    """The history file, parsed once. After that only the lines appended since the last look are read."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self, file: tuple | None = None) -> None:
+        self.file = file  # (path, inode)
+        self.offset = 0
+        self.views: dict[str, tuple[list[Entry], list[Path], dict[Path, int]]] = {"": ([], [], {})}
+
+    def _add(self, scope: str, e: Entry) -> None:
+        entries, paths, last = self.views[scope]
+        last[e.path] = len(paths)
+        entries.append(e)
+        paths.append(e.path)
+
+    def view(self, scope: str) -> tuple[list[Entry], list[Path], dict[Path, int]]:
+        ensure_dirs()
+        st = HISTORY.stat()
+        if self.file != (HISTORY, st.st_ino) or st.st_size < self.offset:
+            self.reset((HISTORY, st.st_ino))
+        if st.st_size > self.offset:
+            with HISTORY.open("rb") as fh:
+                fh.seek(self.offset)
+                data = fh.read()
+            data = data[:data.rfind(b"\n") + 1]  # a line still being written waits for the next look
+            self.offset += len(data)
+            for line in data.splitlines():
+                try:
+                    d = json.loads(line)
+                    e = Entry(Path(d["path"]), float(d.get("ts", 0)), d.get("project", ""), d.get("cwd", ""),
+                              d.get("session", ""), d.get("agent", ""), d.get("scope", ""))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                self._add("", e)
+                if e.scope and e.scope in self.views:
+                    self._add(e.scope, e)
+        if scope not in self.views:
+            self.views[scope] = ([], [], {})
+            for e in self.views[""][0]:
+                if e.scope == scope:
+                    self._add(scope, e)
+        return self.views[scope]
+
+
+_log = _HistoryLog()
+
+
 def history_entries(scope: str = "") -> list[Entry]:
-    """Everything pushed, oldest first. With SCOPE, only what came from that terminal."""
-    ensure_dirs()
-    out: list[Entry] = []
-    for line in HISTORY.read_text().splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-            if scope and d.get("scope") != scope:
-                continue
-            out.append(Entry(Path(d["path"]), float(d.get("ts", 0)), d.get("project", ""), d.get("cwd", ""),
-                             d.get("session", ""), d.get("agent", ""), d.get("scope", "")))
-        except (ValueError, KeyError):
-            continue
-    return out
+    """Everything pushed, oldest first. With SCOPE, only what came from that terminal. Don't modify the result."""
+    return _log.view(scope)[0]
+
+
+def history_index(path: Path, scope: str = "") -> int:
+    """Where PATH was last pushed, or -1."""
+    return _log.view(scope)[2].get(path, -1)
 
 
 def history(scope: str = "") -> list[Path]:
-    return [e.path for e in history_entries(scope)]
+    return _log.view(scope)[1]

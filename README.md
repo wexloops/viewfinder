@@ -71,19 +71,26 @@ Codex CLI: `vf hook codex` accepts the same payload shape. Experimental, unteste
 | O | open the containing folder, with the file selected |
 | r | reload the current file |
 | t | show or hide the bottom panel |
-| f | fullscreen the viewer |
+| f | fullscreen the viewer, on plain black |
+| g | glass on or off (remembered) |
 | backspace | tree: up one directory |
 | ? | show the keys in the pane |
 | q | quit |
 
 ## What it shows
 
-- **Images**: png, jpg, gif, webp, bmp, tiff. Rendered with Sixel or the Kitty graphics protocol, letterboxed on black, upright from EXIF, transparency over black. Decoded once off the main thread, so browsing a folder of large renders stays smooth.
+- **Images**: png, jpg, gif, webp, bmp, tiff. Rendered with Sixel or the Kitty graphics protocol, upright from EXIF, transparency over black. Decoded and encoded off the main thread, so browsing a folder of large renders stays smooth.
 - **Video**: a 4x3 contact sheet on arrival, mpv playback on space. Frames are sampled by seeking, so a feature-length file builds its sheet about as fast as a short clip.
 - **Audio**: a waveform on arrival, mpv playback on space.
 - **Files it can't show** (corrupt, moved, deleted, or ffmpeg missing) get a plain message in the pane with the reason.
 
 History is stored as JSONL in `~/.viewfinder/history.jsonl`, tagged with the agent's working directory, session, and terminal. Set `VIEWFINDER_HOME` to keep state somewhere else.
+
+## Glass
+
+The pane sits on a heavily blurred, darkened copy of whatever it is showing, and the header, list and key bar are tinted panels on top of it. Terminals can't blur, so the backdrop is computed per cell and drawn as 24-bit background colors. The image itself is never altered, and the backdrop is kept dark enough that text stays readable over any picture.
+
+When the surround matters, for example to judge color or black levels, press `f` for the image alone on plain black, or `g` to turn glass off for good. In terminals without 24-bit color it stays off.
 
 ## Terminals
 

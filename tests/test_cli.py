@@ -92,3 +92,17 @@ def test_open_allows_one_pane_per_terminal(monkeypatch, capsys):
     monkeypatch.setenv("TMUX_PANE", "%2")  # another terminal doesn't care
     assert cli.main(["open"]) == 0
     assert "--scope _2" in calls[0][-1]
+
+
+def test_image_terminals_get_24_bit_color(monkeypatch):
+    """WSL drops COLORTERM, which would round the backdrop and every image border to 256 colors."""
+    import os
+
+    from viewfinder import app
+    seen = []
+    monkeypatch.setattr(app.Viewfinder, "run", lambda self: seen.append(os.environ.get("COLORTERM")))
+    monkeypatch.setenv("COLORTERM", "")
+    monkeypatch.delenv("COLORTERM")
+    cli.main(["--protocol", "halfcell"])
+    cli.main(["--protocol", "sixel"])
+    assert seen == [None, "truecolor"]
