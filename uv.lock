@@ -257,7 +257,7 @@ wheels = [
 
 [[package]]
 name = "viewfinder"
-version = "1.4.0"
+version = "1.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "pillow" },
@@ -275,7 +275,7 @@ dev = [
 requires-dist = [
     { name = "pillow", specifier = ">=10" },
     { name = "textual", specifier = ">=8.0" },
-    { name = "textual-image", specifier = ">=0.13" },
+    { name = "textual-image", specifier = ">=0.13,<0.15" },
 ]
 
 [package.metadata.requires-dev]

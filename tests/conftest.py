@@ -21,6 +21,7 @@ def vf_home(tmp_path, monkeypatch):
     monkeypatch.setattr(state, "PIDFILE", home / "pane.pid")
     monkeypatch.setattr(state, "PANES", home / "panes")
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))  # what ~ means on Windows
     for var in state.SCOPE_ENV:  # tests run inside real terminals; a scope is only ever set on purpose
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("COLORTERM", "truecolor")

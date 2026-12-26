@@ -291,6 +291,15 @@ def image_widget_class(protocol: str):
     return _fast_sixel() if cls is w.SixelImage else cls
 
 
+def _cache_record(base, **values):
+    """The library's private cache entry, by field name, because releases add fields.
+    None when it needs something unknown: the library then encodes the image itself, slower but right."""
+    try:
+        return base._CachedSixels(**{f: values[f] for f in base._CachedSixels._fields})
+    except (AttributeError, KeyError, TypeError):
+        return None
+
+
 _FastSixel = None
 
 
@@ -311,8 +320,10 @@ def _fast_sixel():
                 key = (_token(self.image), size.width, size.height, cs.width, cs.height)
                 cached = self._cached_sixels
                 if key in _encoded and cached is None:
-                    self._cached_sixels = base._CachedSixels(
-                        self.image, crop, size, cs, self._sixel_options, self._get_background_rgba(), _encoded[key])
+                    self._cached_sixels = _cache_record(
+                        base, image=self.image, content_crop=crop, content_size=size, terminal_sizes=cs,
+                        sixel_options=self._sixel_options, background=self._get_background_rgba(),
+                        sixel_data=_encoded[key], background_matters=False)  # transparency is already over black
                 strips = super().render_lines(crop)
                 if self._cached_sixels is not None and key not in _encoded:
                     _remember(key, self._cached_sixels.sixel_data)

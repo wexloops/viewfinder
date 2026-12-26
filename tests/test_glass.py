@@ -188,3 +188,18 @@ async def test_waveform_has_no_box_around_it(media):
         assert viewer.image.getpixel((0, 0)) == app.backdrop.base(0, 0) != (0, 0, 0)
         await pilot.press("f")
         await wait_for(pilot, lambda: not app._loading and viewer.image.getpixel((0, 0)) == (0, 0, 0))
+
+
+def test_sixel_cache_follows_the_installed_library():
+    """textual-image 0.14.4 added a required field to its cache record, which crashed the first image."""
+    from collections import namedtuple
+    from types import SimpleNamespace
+
+    from textual_image.widget import sixel as base
+
+    from viewfinder.widgets import _cache_record
+    values = dict(image=1, content_crop=2, content_size=3, terminal_sizes=4, sixel_options=5, background=6,
+                  sixel_data="x", background_matters=False)
+    assert _cache_record(base, **values).sixel_data == "x"
+    newer = SimpleNamespace(_CachedSixels=namedtuple("Newer", [*base._CachedSixels._fields, "unknown"]))
+    assert _cache_record(newer, **values) is None
