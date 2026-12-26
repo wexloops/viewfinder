@@ -20,6 +20,8 @@ def vf_home(tmp_path, monkeypatch):
     monkeypatch.setattr(state, "CACHE", home / "cache")
     monkeypatch.setattr(state, "PIDFILE", home / "pane.pid")
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    for var in state.SCOPE_ENV:  # tests run inside real terminals; a scope is only ever set on purpose
+        monkeypatch.delenv(var, raising=False)
     (tmp_path / "user").mkdir()
     return home
 

@@ -44,7 +44,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if hasattr(signal, "SIGHUP"):
         # a closed terminal must take the pane with it, even if SIGHUP was ignored by a parent (nohup, some launchers)
         signal.signal(signal.SIGHUP, lambda *_: os._exit(0))
-    Viewfinder(protocol=resolve_protocol(args.protocol)).run()
+    Viewfinder(protocol=resolve_protocol(args.protocol), scope=args.scope).run()
     return 0
 
 
@@ -53,34 +53,28 @@ def cmd_show(args: argparse.Namespace) -> int:
     missing = [f for f in args.files if state.normalize(f) not in accepted]
     for m in missing:
         print(f"vf show: skipped (missing or not media): {m}", file=sys.stderr)
-    if accepted and not _pane_running() and sys.stderr.isatty():
+    if accepted and not (state.pane_alive(state.current_scope()) or state.pane_alive()) and sys.stderr.isatty():
         print("vf show: queued, but no pane is running. Start one with: vf open", file=sys.stderr)
     return 0 if accepted else 1
 
 
-def _pane_running() -> bool:
-    try:
-        pid = int(state.PIDFILE.read_text().strip())
-        os.kill(pid, 0)
-        return True
-    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
-        return False
-
-
-def _pane_argv(protocol: str) -> list[str]:
+def _pane_argv(protocol: str, scope: str) -> list[str]:
     vf = shutil.which("vf")
     base = [vf] if vf else [sys.executable, "-m", "viewfinder"]
-    return [*base, "--protocol", resolve_protocol(protocol)]
+    argv = [*base, "--protocol", resolve_protocol(protocol)]
+    return [*argv, "--scope", scope] if scope else argv
 
 
 def cmd_open(args: argparse.Namespace) -> int:
-    """Split the current terminal and start the pane in the new half."""
-    if _pane_running():
+    """Split the current terminal and start a pane in the new half, bound to this terminal.
+    The new half is its own terminal, so the scope has to be handed over explicitly."""
+    scope = state.current_scope()
+    if state.pane_alive(scope):
         if args.files:
             return cmd_show(args)
         print("vf: pane already running")
         return 0
-    argv = _pane_argv(args.protocol)
+    argv = _pane_argv(args.protocol, scope)
     size = args.size
     env = os.environ
     if env.get("TMUX"):
@@ -280,7 +274,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except OSError as e:
         line("fail", "state dir", f"{state.HOME} is not writable ({e})", "set VIEWFINDER_HOME to a writable folder")
 
-    line("info", "pane", "running" if _pane_running() else "not running (start it with: vf open, or vf in a split)")
+    scope = state.current_scope()
+    if state.pane_alive(scope):
+        line("info", "pane", "running for this terminal" if scope else "running")
+    else:
+        line("info", "pane", "not running for this terminal (start it with: vf open)")
     print()
     print(paint("2", "all good") if not failed else paint("38;2;255;43;214", f"{failed} problem{'s' * (failed != 1)} to fix"))
     return 1 if failed else 0
@@ -291,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"viewfinder {__version__}")
     ap.add_argument("--protocol", choices=["auto", "sixel", "tgp", "halfcell", "unicode"], default="auto",
                     help="image protocol for the pane (default: auto-detect)")
+    ap.add_argument("--scope", default="", help="show only what comes from this terminal id (vf open sets it; "
+                                                "default: every terminal)")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("show", help="push files to the pane"); s.add_argument("files", nargs="+")
     o = sub.add_parser("open", help="split the current terminal and start the pane")

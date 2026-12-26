@@ -34,12 +34,14 @@ Upgrade with `uv tool upgrade viewfinder` (or `pipx upgrade viewfinder`). Then r
 ## Use
 
 ```sh
-vf open              # split the current terminal and start the pane
+vf open              # split the current terminal and start its own pane
 vf show FILE...      # push anything to it, from any shell, script, or agent
 vf setup claude      # add the Claude Code hook so reads show up automatically
 vf doctor            # check dependencies and setup, with the fix for anything missing
-vf                   # run the pane in the current terminal (any split you made yourself)
+vf                   # run a pane in the current terminal that follows every session (any split you made yourself)
 ```
+
+Each `vf open` gets a pane of its own, bound to the terminal it was opened from. With agents running in three terminals you can have three panes, and each one only ever shows what its own agent is doing. Press `a` in a pane to look through the history of every terminal; new files from elsewhere still stay out of the viewer.
 
 `vf open` knows Windows Terminal, tmux, WezTerm, and kitty. Anywhere else, make a split and run `vf`.
 
@@ -63,6 +65,7 @@ Codex CLI: `vf hook codex` accepts the same payload shape. Experimental, unteste
 | c | compare: flip to the previous file, press again to flip back |
 | m | filter the list: all media, images, video, audio |
 | h | toggle the bottom panel between folder tree and history grouped by project |
+| a | history: this terminal only, or all terminals |
 | y / Y | copy the path / the native (Windows) path |
 | o | open in the OS default app |
 | O | open the containing folder, with the file selected |
@@ -80,7 +83,7 @@ Codex CLI: `vf hook codex` accepts the same payload shape. Experimental, unteste
 - **Audio**: a waveform on arrival, mpv playback on space.
 - **Files it can't show** (corrupt, moved, deleted, or ffmpeg missing) get a plain message in the pane with the reason.
 
-History is stored as JSONL in `~/.viewfinder/history.jsonl`, tagged with the agent's working directory and session, so parallel agents on different projects stay separated. Set `VIEWFINDER_HOME` to keep state somewhere else.
+History is stored as JSONL in `~/.viewfinder/history.jsonl`, tagged with the agent's working directory, session, and terminal. Set `VIEWFINDER_HOME` to keep state somewhere else.
 
 ## Terminals
 
@@ -96,7 +99,7 @@ Force a protocol with `vf --protocol sixel|tgp|halfcell|unicode` if detection ge
 
 ## How it works
 
-`vf show` writes a path to `~/.viewfinder/queue`. The pane polls that file four times a second and renders whatever lands there. The Claude Code hook is a five-line adapter that extracts the file path from the tool call and calls `vf show`. That is the whole protocol, so any tool can drive Viewfinder with one line of shell.
+`vf show` writes a path to `~/.viewfinder/queue`, and to `~/.viewfinder/panes/<terminal>/queue` when that terminal has a pane. The terminal comes from the environment (`TMUX_PANE`, `WEZTERM_PANE`, `KITTY_WINDOW_ID`, `WT_SESSION`, or `VIEWFINDER_SCOPE` to set your own), which agent hooks inherit. A pane polls its queue four times a second and renders whatever lands there. The Claude Code hook is a five-line adapter that extracts the file path from the tool call and calls `vf show`. That is the whole protocol, so any tool can drive Viewfinder with one line of shell.
 
 ## Development
 

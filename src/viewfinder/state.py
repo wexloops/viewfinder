@@ -15,6 +15,11 @@ QUEUE = HOME / "queue"
 HISTORY = HOME / "history.jsonl"
 CACHE = HOME / "cache"
 PIDFILE = HOME / "pane.pid"
+PANES = HOME / "panes"  # one folder per scoped pane: panes/<scope>/{queue,pid}
+
+# What identifies "this instance" of an agent: the terminal pane it runs in. Hooks and shells inherit these.
+# Multiplexers first, so tmux inside Windows Terminal scopes to the tmux pane.
+SCOPE_ENV = ("VIEWFINDER_SCOPE", "TMUX_PANE", "WEZTERM_PANE", "KITTY_WINDOW_ID", "WT_SESSION")
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mxf"}
@@ -28,6 +33,67 @@ def ensure_dirs() -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     HISTORY.touch(exist_ok=True)
+
+
+def current_scope() -> str:
+    """The terminal this process runs in, safe as a folder name. '' when it can't be identified."""
+    for var in SCOPE_ENV:
+        if os.environ.get(var):
+            return re.sub(r"[^A-Za-z0-9_-]", "_", os.environ[var])[:64]
+    return ""
+
+
+def pane_dir(scope: str) -> Path:
+    return PANES / scope
+
+
+def queue_path(scope: str = "") -> Path:
+    return pane_dir(scope) / "queue" if scope else QUEUE
+
+
+def pidfile(scope: str = "") -> Path:
+    return pane_dir(scope) / "pid" if scope else PIDFILE
+
+
+def claim_pane(scope: str = "") -> None:
+    """Register the running pane. A scoped pane's folder is what tells push() to deliver to it."""
+    ensure_dirs()
+    if scope:
+        pane_dir(scope).mkdir(parents=True, exist_ok=True)
+    pidfile(scope).write_text(str(os.getpid()))
+
+
+def release_pane(scope: str = "") -> None:
+    """Undo claim_pane, unless another process has since claimed this scope."""
+    try:
+        if pidfile(scope).read_text().strip() != str(os.getpid()):
+            return
+        pidfile(scope).unlink()
+        if scope:
+            shutil.rmtree(pane_dir(scope), ignore_errors=True)
+    except OSError:
+        pass
+
+
+def pane_alive(scope: str = "") -> bool:
+    try:
+        os.kill(int(pidfile(scope).read_text().strip()), 0)
+        return True
+    except PermissionError:
+        return True  # the process exists, it just isn't ours
+    except (OSError, ValueError):
+        return False
+
+
+def prune_panes() -> None:
+    """Closing a terminal kills its pane without cleanup; clear what those left behind."""
+    try:
+        scopes = [d.name for d in PANES.iterdir() if d.is_dir()]
+    except OSError:
+        return
+    for scope in scopes:
+        if pidfile(scope).exists() and not pane_alive(scope):
+            shutil.rmtree(pane_dir(scope), ignore_errors=True)
 
 
 def is_image(p: Path) -> bool:
@@ -74,16 +140,29 @@ class Entry:
     cwd: str
     session: str
     agent: str
+    scope: str = ""
 
     @property
     def session_tag(self) -> str:
         return self.session[:6] if self.session else ""
 
 
-def push(paths: list[str], *, cwd: str | None = None, session: str = "", agent: str = "cli") -> list[Path]:
-    """Queue files for the pane. Last one wins on screen; all land in history, tagged."""
+def _write_queue(target: Path, p: Path) -> None:
+    tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")  # per process: parallel agents push at once
+    try:
+        tmp.write_text(f"{p}\n")
+        os.replace(tmp, target)
+    except FileNotFoundError:
+        pass  # a scoped pane quit between the check and the write
+
+
+def push(paths: list[str], *, cwd: str | None = None, session: str = "", agent: str = "cli",
+         scope: str | None = None) -> list[Path]:
+    """Queue files for the pane. Last one wins on screen; all land in history, tagged.
+    Goes to the pane of SCOPE (default: this terminal) and to the unscoped pane, which sees everything."""
     ensure_dirs()
     cwd = cwd or os.getcwd()
+    scope = current_scope() if scope is None else scope
     project = Path(cwd).name or cwd
     accepted: list[Path] = []
     for raw in paths:
@@ -91,32 +170,33 @@ def push(paths: list[str], *, cwd: str | None = None, session: str = "", agent: 
         if not p.exists() or not is_media(p):
             continue
         accepted.append(p)
-        rec = {"path": str(p), "ts": time.time(), "project": project, "cwd": cwd, "session": session, "agent": agent}
+        rec = {"path": str(p), "ts": time.time(), "project": project, "cwd": cwd, "session": session, "agent": agent, "scope": scope}
         with HISTORY.open("a") as fh:
             fh.write(json.dumps(rec) + "\n")
-        tmp = QUEUE.with_suffix(".tmp")
-        tmp.write_text(f"{p}\n")
-        os.replace(tmp, QUEUE)
+        _write_queue(QUEUE, p)
+        if scope and pane_dir(scope).is_dir():
+            _write_queue(queue_path(scope), p)
     return accepted
 
 
-def signature() -> tuple[int, int, int] | None:
+def signature(scope: str = "") -> tuple[int, int, int] | None:
     try:
-        st = QUEUE.stat()
+        st = queue_path(scope).stat()
     except FileNotFoundError:
         return None
     return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-def read_queue() -> Path | None:
+def read_queue(scope: str = "") -> Path | None:
     try:
-        s = QUEUE.read_text().strip()
+        s = queue_path(scope).read_text().strip()
     except FileNotFoundError:
         return None
     return Path(s) if s else None
 
 
-def history_entries() -> list[Entry]:
+def history_entries(scope: str = "") -> list[Entry]:
+    """Everything pushed, oldest first. With SCOPE, only what came from that terminal."""
     ensure_dirs()
     out: list[Entry] = []
     for line in HISTORY.read_text().splitlines():
@@ -125,12 +205,14 @@ def history_entries() -> list[Entry]:
             continue
         try:
             d = json.loads(line)
+            if scope and d.get("scope") != scope:
+                continue
             out.append(Entry(Path(d["path"]), float(d.get("ts", 0)), d.get("project", ""), d.get("cwd", ""),
-                             d.get("session", ""), d.get("agent", "")))
+                             d.get("session", ""), d.get("agent", ""), d.get("scope", "")))
         except (ValueError, KeyError):
             continue
     return out
 
 
-def history() -> list[Path]:
-    return [e.path for e in history_entries()]
+def history(scope: str = "") -> list[Path]:
+    return [e.path for e in history_entries(scope)]

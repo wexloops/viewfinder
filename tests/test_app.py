@@ -137,3 +137,52 @@ async def test_fullscreen_keeps_a_way_back_on_screen(media):
         for sel in ("#header", "#tree", "#footer"):
             assert not app.query_one(sel).has_class("hidden")
         assert "exit full" not in text(app, "#keys")
+
+
+async def test_scoped_pane_only_sees_its_own_terminal(media):
+    state.push([str(media["alpha"])], scope="other")  # another session's history must not load
+    app = Viewfinder(protocol="halfcell", scope="mine")
+    async with app.run_test(size=(100, 36)) as pilot:
+        await pilot.pause(0.2)
+        assert app.current is None
+        assert state.pidfile("mine").exists()
+        state.push([str(media["a"])], scope="other")
+        await pilot.pause(0.6)
+        assert app.current is None
+        state.push([str(media["b"])], scope="mine")
+        await wait_for(pilot, lambda: app.current == media["b"])
+        state.push([str(media["a"])], scope="other")
+        await pilot.pause(0.6)
+        assert app.current == media["b"]
+    assert not state.pane_dir("mine").exists()
+
+
+async def test_a_toggles_all_terminals_in_history(media):
+    state.push([str(media["a"])], scope="other")
+    state.push([str(media["b"])], scope="mine")
+    app = Viewfinder(protocol="halfcell", scope="mine")
+    async with app.run_test(size=(100, 36)) as pilot:
+        await wait_for(pilot, lambda: app.current == media["b"])
+        await pilot.press("p")
+        await pilot.pause(0.1)
+        assert app.current == media["b"]  # nothing older in this terminal
+        await pilot.press("a")
+        await wait_for(pilot, lambda: app.panel == "history" and "all terminals" in str(app.query_one("#tree").border_title))
+        await pilot.press("p")
+        await wait_for(pilot, lambda: app.current == media["a"])
+        await pilot.press("a")
+        await wait_for(pilot, lambda: "this terminal" in str(app.query_one("#tree").border_title))
+        # a new push from elsewhere still doesn't take over the viewer in all-terminals view
+        await pilot.press("a")
+        state.push([str(media["alpha"])], scope="other")
+        await pilot.pause(0.6)
+        assert app.current != media["alpha"]
+
+
+async def test_unscoped_pane_still_shows_everything(media):
+    state.push([str(media["a"])], scope="one")
+    app = Viewfinder(protocol="halfcell")
+    async with app.run_test(size=(100, 36)) as pilot:
+        await wait_for(pilot, lambda: app.current == media["a"])
+        state.push([str(media["b"])], scope="two")
+        await wait_for(pilot, lambda: app.current == media["b"])

@@ -48,6 +48,7 @@ KEY_HELP = [
     ("c", "compare: flip to the previous file and back"),
     ("m", "filter the list: all, images, video, audio"),
     ("h", "switch the list: folder tree / history"),
+    ("a", "history: this terminal / all terminals"),
     ("y / Y", "copy the path / the Windows path"),
     ("o / O", "open in the default app / reveal in folder"),
     ("r", "reload the current file"),
@@ -162,6 +163,7 @@ class Viewfinder(App):
         Binding("O", "reveal", "reveal in folder", show=False),
         Binding("t", "toggle_tree", "tree", show=False),
         Binding("h", "toggle_history", "history", show=False),
+        Binding("a", "toggle_all", "all terminals", show=False),
         Binding("f", "fullscreen", "full", show=False),
         Binding("backspace", "up_dir", "up", show=False),
         Binding("r", "reload", "reload", show=False),
@@ -172,8 +174,10 @@ class Viewfinder(App):
         Binding("q", "quit", "quit", show=False),
     ]
 
-    def __init__(self, protocol: str = "auto") -> None:
+    def __init__(self, protocol: str = "auto", scope: str = "") -> None:
         super().__init__()
+        self.scope = scope  # the terminal this pane belongs to; '' = every terminal
+        self.show_all = False
         self._ImageWidget = _image_widget_class(protocol)
         self.protocol = protocol
         self.current: Path | None = None
@@ -213,16 +217,17 @@ class Viewfinder(App):
 
     def on_mount(self) -> None:
         state.ensure_dirs()
+        state.prune_panes()
         try:
-            state.PIDFILE.write_text(str(os.getpid()))
+            state.claim_pane(self.scope)
         except OSError:
             pass
-        self._sig = state.signature()  # baseline before reading history, so nothing pushed after this is missed
+        self._sig = state.signature(self.scope)  # baseline before reading history, so nothing pushed after this is missed
         self._fit_tree()
         self._render_footer()
         self.set_interval(0.25, self._poll_queue)
         self.query_one("#tree", ListView).focus()
-        hist = state.history()
+        hist = self._history()
         for i in range(len(hist) - 1, -1, -1):
             if hist[i].exists():
                 self.idx = i
@@ -247,21 +252,24 @@ class Viewfinder(App):
         self.query_one("#tree").styles.height = max(5, min(14, h // 3))
 
     def on_unmount(self) -> None:
-        try:
-            if state.PIDFILE.read_text().strip() == str(os.getpid()):
-                state.PIDFILE.unlink()
-        except (FileNotFoundError, OSError):
-            pass
+        state.release_pane(self.scope)
 
     # ----- queue --------------------------------------------------------
+    @property
+    def _history_scope(self) -> str:
+        return "" if self.show_all else self.scope
+
+    def _history(self) -> list[Path]:
+        return state.history(self._history_scope)
+
     def _poll_queue(self) -> None:
-        sig = state.signature()
+        sig = state.signature(self.scope)
         if sig == self._sig:
             return
         self._sig = sig
-        p = state.read_queue()
+        p = state.read_queue(self.scope)
         if p and p.exists():
-            hist = state.history()
+            hist = self._history()
             self.idx = len(hist) - 1
             self.show(p)
 
@@ -332,7 +340,7 @@ class Viewfinder(App):
         self.current = path
         self.info = None
         self.error = ""
-        hist = state.history()
+        hist = self._history()
         if not (0 <= self.idx < len(hist) and hist[self.idx] == path) and path in hist:
             self.idx = len(hist) - 1 - hist[::-1].index(path)
         self._render_header(path)
@@ -466,7 +474,7 @@ class Viewfinder(App):
         name_w = max(self.size.width - 22, 12)
         name = escape(path.name if len(path.name) <= name_w else path.name[: name_w - 1] + "…")
         self.query_one("#title", Static).update(f"{badge}  [{BONE} bold]{name}[/]\n{meta}")
-        hist = state.history()
+        hist = self._history()
         pos = f"{self.idx + 1} / {len(hist)}" if hist and 0 <= self.idx < len(hist) and hist[self.idx] == path else ""
         prev = self.previous.name if self.previous else ""
         prev = prev if len(prev) <= 18 else prev[:17] + "…"
@@ -513,7 +521,8 @@ class Viewfinder(App):
         tree = self.query_one("#tree", ListView)
         flt = "" if self.filter == "all" else f"  [{CYAN}]{FILTER_LABEL[self.filter]}[/]"
         if self.panel == "history":
-            tree.border_title = f"[{BONE}]history[/] [{FAINT}]by project[/]{flt}"
+            where = "by project" if not self.scope else "all terminals" if self.show_all else "this terminal"
+            tree.border_title = f"[{BONE}]history[/] [{FAINT}]{where}[/]{flt}"
         else:
             where = _short(self.tree_dir, max(self.size.width - 30, 16)) if self.tree_dir else ""
             tree.border_title = f"[{BONE}]folder[/] [{DIM}]{escape(where)}[/]{flt}"
@@ -550,7 +559,7 @@ class Viewfinder(App):
         """Bottom panel as history: one group per project (agent cwd), newest first, session as a tag."""
         tree = self.query_one("#tree", ListView)
         tree.clear()
-        entries = [e for e in state.history_entries() if self._passes(e.path)]
+        entries = [e for e in state.history_entries(self._history_scope) if self._passes(e.path)]
         groups: dict[str, list] = {}
         for e in reversed(entries):
             groups.setdefault(e.project or "(no project)", []).append(e)
@@ -574,6 +583,8 @@ class Viewfinder(App):
                 items.append(Entry(e.path, f"  [dim]{when}[/]  {_glyph(e.path)}{name}{tag}"))
         if not items:
             hint = "vf show FILE or an agent read" if self.filter == "all" else f"no {FILTER_LABEL[self.filter]} yet"
+            if self._history_scope:
+                hint += "  ·  a: all terminals"
             items = [ListItem(Static(f"[dim]history is empty: {hint}[/]"), disabled=True)]
         tree.extend(items)
         self._render_panel_title()
@@ -583,6 +594,21 @@ class Viewfinder(App):
         self._refresh_panel()
         self.query_one("#tree").remove_class("hidden")
         self.query_one("#tree", ListView).focus()
+
+    def action_toggle_all(self) -> None:
+        if not self.scope:
+            self.flash("this pane already shows every terminal", "info")
+            return
+        self.show_all = not self.show_all
+        hist = self._history()
+        # n/p continue from the current file in the new list, or from its newest end if it isn't there
+        self.idx = len(hist) - 1 - hist[::-1].index(self.current) if self.current in hist else len(hist)
+        self.panel = "history"
+        self._refresh_panel()
+        self.query_one("#tree").remove_class("hidden")
+        self.query_one("#tree", ListView).focus()
+        if self.current:
+            self._render_header(self.current)
 
     def _refresh_panel(self) -> None:
         if self.panel == "history":
@@ -636,7 +662,7 @@ class Viewfinder(App):
 
     # ----- actions ------------------------------------------------------
     def _step(self, delta: int) -> None:
-        hist = state.history()
+        hist = self._history()
         i = self.idx + delta
         while 0 <= i < len(hist):
             if hist[i].exists() and hist[i] != self.current:

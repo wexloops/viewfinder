@@ -68,3 +68,27 @@ def test_detect_terminal(monkeypatch):
     monkeypatch.setenv("WT_SESSION", "1")
     assert cli.detect_terminal() == ("Windows Terminal", "sixel")
     assert cli.resolve_protocol("halfcell") == "halfcell"
+
+
+def test_hook_routes_to_the_terminal_it_runs_in(media, monkeypatch):
+    state.claim_pane("termA")
+    state.claim_pane("termB")
+    monkeypatch.setenv("WT_SESSION", "termA")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"tool_input": {"file_path": str(media["b"])}, "cwd": "/w/p"})))
+    assert cli.main(["hook", "claude"]) == 0
+    assert state.read_queue("termA") == media["b"]
+    assert state.read_queue("termB") is None
+
+
+def test_open_allows_one_pane_per_terminal(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, check: calls.append(cmd))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setenv("TMUX", "1")
+    monkeypatch.setenv("TMUX_PANE", "%1")
+    state.claim_pane("_1")  # this terminal already has its pane
+    assert cli.main(["open"]) == 0
+    assert calls == [] and "already running" in capsys.readouterr().out
+    monkeypatch.setenv("TMUX_PANE", "%2")  # another terminal doesn't care
+    assert cli.main(["open"]) == 0
+    assert "--scope _2" in calls[0][-1]
